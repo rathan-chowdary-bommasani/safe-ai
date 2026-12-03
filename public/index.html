@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Service Dashboard</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 960px; margin: 32px auto; padding: 0 16px; color: #222; background: #fafafa; }
+    h1 { font-size: 22px; margin-bottom: 20px; }
+    .filters { display: flex; gap: 10px; margin-bottom: 20px; }
+    select, input { padding: 6px 8px; border: 1px solid #ccc; border-radius: 6px; font: inherit; }
+    .alert { padding: 12px 16px; border-radius: 8px; margin-bottom: 20px; }
+    .alert.bad { background: #fdecea; color: #a12622; }
+    .alert.good { background: #e8f5ec; color: #1e6b3a; }
+    .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 20px; }
+    .card { background: #fff; border: 1px solid #e5e5e5; border-radius: 8px; padding: 14px 16px; }
+    .card small { color: #777; }
+    .card b { display: block; font-size: 24px; margin-top: 4px; }
+    table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid #e5e5e5; border-radius: 8px; margin-bottom: 20px; }
+    th, td { padding: 10px 12px; border-bottom: 1px solid #eee; text-align: left; }
+    th { font-size: 13px; color: #777; font-weight: 500; }
+    .bad-text { color: #a12622; font-weight: 600; }
+    .box { background: #fff; border: 1px solid #e5e5e5; border-radius: 8px; padding: 16px; margin-bottom: 20px; }
+    ul { margin: 0; padding-left: 20px; color: #555; }
+  </style>
+</head>
+<body>
+  <h1>Service Dashboard</h1>
+
+  <div class="filters">
+    <select id="service"><option value="">All services</option></select>
+    <input type="date" id="from" value="2026-10-01" />
+    <input type="date" id="to" value="2026-10-30" />
+  </div>
+
+  <div id="alert"></div>
+
+  <div class="cards">
+    <div class="card"><small>Error rate</small><b id="errorRate"></b></div>
+    <div class="card"><small>p95 latency (median)</small><b id="p95"></b></div>
+    <div class="card"><small>Total cost</small><b id="cost"></b></div>
+  </div>
+
+  <table>
+    <thead>
+      <tr><th>Service</th><th>Error rate (last 7 days)</th><th>Week before</th><th>p95 (last 7 days)</th><th>Week before</th></tr>
+    </thead>
+    <tbody id="table"></tbody>
+  </table>
+
+  <div class="box"><canvas id="chart" height="110"></canvas></div>
+
+  <div class="box">
+    <strong>Data fixes</strong>
+    <ul id="issues"></ul>
+  </div>
+
+  <script type="module">
+    const $ = (id) => document.getElementById(id);
+    const pct = (x) => (x * 100).toFixed(2) + '%';
+    let chart;
+
+    async function load() {
+      const params = new URLSearchParams({ service: $('service').value, from: $('from').value, to: $('to').value });
+      const data = await fetch('/api/dashboard?' + params).then((r) => r.json());
+
+      // Cards
+      $('errorRate').textContent = pct(data.summary.errorRate);
+      $('p95').textContent = data.summary.p95 + ' ms';
+      $('cost').textContent = '$' + data.summary.cost.toLocaleString();
+
+      // Alert: services getting worse
+      const worse = data.health.filter((h) => h.alerts.length);
+      $('alert').className = 'alert ' + (worse.length ? 'bad' : 'good');
+      $('alert').innerHTML = worse.length
+        ? worse.map((h) => `⚠ <b>${h.service}</b> is getting worse: ${h.alerts.join(', ')}`).join('<br>')
+        : '✓ No service is getting worse this week.';
+
+      // Table
+      $('table').innerHTML = data.health.map((h) => `
+        <tr>
+          <td>${h.service}</td>
+          <td class="${h.alerts.length ? 'bad-text' : ''}">${pct(h.now.errorRate)}</td>
+          <td>${pct(h.before.errorRate)}</td>
+          <td class="${h.alerts.length ? 'bad-text' : ''}">${h.now.p95 ?? '-'} ms</td>
+          <td>${h.before.p95 ?? '-'} ms</td>
+        </tr>`).join('');
+
+      // Chart: daily error rate per service
+      if (!window.Chart) return;
+      const dates = [...new Set(data.rows.map((r) => r.date))];
+      const services = [...new Set(data.rows.map((r) => r.service))];
+      const datasets = services.map((s) => ({
+        label: s,
+        data: dates.map((d) => {
+          const r = data.rows.find((x) => x.date === d && x.service === s);
+          return r ? (r.errors / r.requests) * 100 : null;
+        }),
+        pointRadius: 0,
+      }));
+      chart?.destroy();
+      chart = new Chart($('chart'), {
+        type: 'line',
+        data: { labels: dates, datasets },
+        options: { plugins: { title: { display: true, text: 'Daily error rate (%)' } } },
+      });
+    }
+
+    async function init() {
+      const services = await fetch('/api/services').then((r) => r.json());
+      services.forEach((s) => $('service').add(new Option(s, s)));
+
+      const issues = await fetch('/api/issues').then((r) => r.json());
+      $('issues').innerHTML = issues.map((i) => `<li>${i}</li>`).join('');
+
+      ['service', 'from', 'to'].forEach((id) => $(id).addEventListener('change', load));
+      load();
+    }
+
+    init();
+  </script>
+</body>
+</html>
