@@ -2,6 +2,12 @@
 
 A one-page dashboard that shows which service needs attention this morning.
 
+## Run (single commnd)
+
+```bash
+npm install && npm start     # open http://localhost:3000
+```
+
 ## Run
 
 ```bash
